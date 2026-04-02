@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open Notebook</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-top: #efe5cf;
+      --bg-bottom: #f7f4eb;
+      --panel: rgba(255, 252, 244, 0.88);
+      --panel-border: rgba(100, 83, 45, 0.14);
+      --text: #2f2618;
+      --muted: #6d614e;
+      --accent: #c76832;
+      --accent-soft: rgba(199, 104, 50, 0.12);
+      --success: #2d8f5a;
+      --error: #ba3d31;
+      --pending: #c7b89b;
+      --shadow: 0 24px 60px rgba(92, 69, 32, 0.18);
+      --radius: 24px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Georgia", "Times New Roman", serif;
+      background:
+        radial-gradient(circle at top right, rgba(255, 255, 255, 0.7), transparent 26rem),
+        linear-gradient(180deg, var(--bg-top), var(--bg-bottom));
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+
+    .shell {
+      width: min(880px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(18px);
+      overflow: hidden;
+    }
+
+    .hero {
+      padding: 36px 36px 20px;
+      background:
+        linear-gradient(135deg, rgba(199, 104, 50, 0.12), rgba(173, 147, 95, 0.02)),
+        linear-gradient(180deg, rgba(255, 255, 255, 0.7), transparent);
+    }
+
+    .eyebrow {
+      margin: 0 0 10px;
+      font-size: 0.78rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2rem, 6vw, 3.4rem);
+      line-height: 0.96;
+      font-weight: 600;
+    }
+
+    .status {
+      margin: 18px 0 0;
+      max-width: 48rem;
+      color: var(--muted);
+      font-size: 1rem;
+      line-height: 1.5;
+    }
+
+    .content {
+      padding: 12px 20px 20px;
+    }
+
+    .steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 10px;
+    }
+
+    .step {
+      display: grid;
+      grid-template-columns: 18px 1fr;
+      gap: 14px;
+      align-items: start;
+      padding: 16px;
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.55);
+      border: 1px solid rgba(112, 95, 65, 0.08);
+    }
+
+    .dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      margin-top: 2px;
+      background: var(--pending);
+      box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.7);
+    }
+
+    .step.active .dot {
+      background: var(--accent);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+
+    .step.complete .dot {
+      background: var(--success);
+      animation: none;
+    }
+
+    .step.error .dot {
+      background: var(--error);
+      animation: none;
+    }
+
+    .step-title {
+      font-size: 1rem;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+
+    .step-copy {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.94rem;
+      line-height: 1.45;
+    }
+
+    .progress-track {
+      position: relative;
+      overflow: hidden;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(87, 66, 35, 0.08);
+      margin-top: 12px;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0;
+      background: linear-gradient(90deg, #c76832, #df9b4c);
+      border-radius: inherit;
+      transition: width 160ms linear;
+    }
+
+    .progress-label {
+      margin-top: 8px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .error-panel {
+      display: none;
+      margin: 18px 16px 6px;
+      padding: 18px;
+      border-radius: 18px;
+      border: 1px solid rgba(186, 61, 49, 0.2);
+      background: rgba(186, 61, 49, 0.07);
+    }
+
+    .error-panel.visible {
+      display: block;
+    }
+
+    .error-title {
+      margin: 0 0 10px;
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--error);
+    }
+
+    .error-copy {
+      margin: 0 0 14px;
+      line-height: 1.5;
+    }
+
+    pre {
+      margin: 0;
+      padding: 14px;
+      max-height: 220px;
+      overflow: auto;
+      border-radius: 14px;
+      background: rgba(60, 34, 20, 0.88);
+      color: #f8f1df;
+      font-family: "SFMono-Regular", "Menlo", monospace;
+      font-size: 0.82rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .actions {
+      display: none;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .actions.visible {
+      display: flex;
+    }
+
+    button {
+      appearance: none;
+      border: 0;
+      border-radius: 999px;
+      padding: 11px 18px;
+      font: inherit;
+      cursor: pointer;
+      transition: transform 120ms ease, opacity 120ms ease;
+    }
+
+    button:hover {
+      transform: translateY(-1px);
+    }
+
+    button:active {
+      transform: translateY(0);
+    }
+
+    .retry {
+      background: var(--accent);
+      color: #fffaf4;
+    }
+
+    .quit {
+      background: rgba(47, 38, 24, 0.1);
+      color: var(--text);
+    }
+
+    @keyframes pulse {
+      0% { transform: scale(0.94); opacity: 0.76; }
+      50% { transform: scale(1.04); opacity: 1; }
+      100% { transform: scale(0.94); opacity: 0.76; }
+    }
+
+    @media (max-width: 640px) {
+      .hero {
+        padding: 26px 22px 16px;
+      }
+
+      .content {
+        padding: 8px 12px 16px;
+      }
+
+      .step {
+        padding: 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="hero">
+      <p class="eyebrow">Desktop Bootstrap</p>
+      <h1>Open Notebook</h1>
+      <p class="status" id="status">Checking dependencies...</p>
+    </section>
+
+    <section class="content">
+      <ol class="steps" id="steps"></ol>
+
+      <section class="error-panel" id="error-panel">
+        <h2 class="error-title" id="error-title">Startup failed</h2>
+        <p class="error-copy" id="error-message"></p>
+        <pre id="error-log"></pre>
+        <div class="actions" id="actions">
+          <button class="retry" type="button" id="retry-button">Retry</button>
+          <button class="quit" type="button" id="quit-button">Quit</button>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script>
+    const STEP_METADATA = [
+      ["python-download", "Downloading Python runtime", "Fetching a self-contained Python 3.12 build."],
+      ["source-download", "Downloading Open Notebook source", "Extracting the upstream release into the app data directory."],
+      ["python-deps", "Installing Python dependencies", "Creating the virtual environment and syncing Python packages."],
+      ["node-download", "Downloading Node.js", "Fetching the embedded Node.js runtime."],
+      ["node-deps", "Installing frontend dependencies", "Restoring frontend packages from the lockfile."],
+      ["node-build", "Building frontend", "Producing the standalone Next.js server used by the desktop app."],
+      ["surreal-download", "Downloading SurrealDB", "Installing the local database binary."],
+      ["surrealdb", "Starting database", "Waiting for the database to accept connections."],
+      ["api", "Starting API server", "Bringing up the FastAPI application."],
+      ["worker", "Starting background worker", "Launching the surreal-commands worker process."],
+      ["frontend", "Starting frontend", "Waiting for the local frontend to become ready."]
+    ];
+
+    const stepMap = new Map();
+
+    function renderSteps() {
+      const root = document.getElementById("steps");
+      root.innerHTML = "";
+
+      for (const [id, title, copy] of STEP_METADATA) {
+        const item = document.createElement("li");
+        item.className = "step";
+        item.dataset.stepId = id;
+        item.innerHTML = `
+          <span class="dot" aria-hidden="true"></span>
+          <div>
+            <p class="step-title">${title}</p>
+            <p class="step-copy">${copy}</p>
+            <div class="progress-track" hidden>
+              <div class="progress-bar"></div>
+            </div>
+            <div class="progress-label" hidden></div>
+          </div>
+        `;
+
+        root.appendChild(item);
+        stepMap.set(id, {
+          item,
+          track: item.querySelector(".progress-track"),
+          bar: item.querySelector(".progress-bar"),
+          label: item.querySelector(".progress-label")
+        });
+      }
+    }
+
+    function setStepState(stepId, state) {
+      const step = stepMap.get(stepId);
+      if (!step) {
+        return;
+      }
+
+      step.item.classList.remove("active", "complete", "error");
+      if (state) {
+        step.item.classList.add(state);
+      }
+    }
+
+    function activateStep(stepId) {
+      for (const [id] of stepMap) {
+        const step = stepMap.get(id);
+        if (!step || step.item.classList.contains("complete") || step.item.classList.contains("error")) {
+          continue;
+        }
+        step.item.classList.remove("active");
+      }
+
+      setStepState(stepId, "active");
+    }
+
+    function updateStatus(message) {
+      document.getElementById("status").textContent = message;
+    }
+
+    function updateProgress(stepId, bytesDownloaded, bytesTotal) {
+      const step = stepMap.get(stepId);
+      if (!step) {
+        return;
+      }
+
+      setStepState(stepId, "active");
+      step.track.hidden = false;
+      step.label.hidden = false;
+
+      if (bytesTotal && bytesTotal > 0) {
+        const pct = Math.min(100, (bytesDownloaded / bytesTotal) * 100);
+        step.bar.style.width = `${pct}%`;
+        step.label.textContent = `${formatBytes(bytesDownloaded)} of ${formatBytes(bytesTotal)} (${pct.toFixed(1)}%)`;
+      } else {
+        step.bar.style.width = "100%";
+        step.bar.style.opacity = "0.42";
+        step.label.textContent = `${formatBytes(bytesDownloaded)} downloaded`;
+      }
+    }
+
+    function stepComplete(stepId) {
+      const step = stepMap.get(stepId);
+      if (!step) {
+        return;
+      }
+
+      setStepState(stepId, "complete");
+      step.track.hidden = false;
+      step.label.hidden = false;
+      step.bar.style.width = "100%";
+      step.bar.style.opacity = "1";
+      if (!step.label.textContent) {
+        step.label.textContent = "Complete";
+      }
+    }
+
+    function showError(serviceId, message, logTail) {
+      if (serviceId) {
+        setStepState(serviceId, "error");
+      }
+
+      updateStatus(message);
+      const panel = document.getElementById("error-panel");
+      panel.classList.add("visible");
+      document.getElementById("error-title").textContent = serviceId
+        ? `Startup failed: ${serviceId}`
+        : "Startup failed";
+      document.getElementById("error-message").textContent = message || "An unexpected error occurred.";
+      document.getElementById("error-log").textContent = logTail || "No additional logs were captured.";
+      document.getElementById("actions").classList.add("visible");
+    }
+
+    function formatBytes(value) {
+      if (value < 1024) {
+        return `${value} B`;
+      }
+
+      const units = ["KB", "MB", "GB"];
+      let amount = value / 1024;
+      let unit = units[0];
+      for (let index = 0; index < units.length - 1 && amount >= 1024; index += 1) {
+        amount /= 1024;
+        unit = units[index + 1];
+      }
+      return `${amount.toFixed(1)} ${unit}`;
+    }
+
+    function postAction(action) {
+      if (window.ipc && typeof window.ipc.postMessage === "function") {
+        window.ipc.postMessage(JSON.stringify({ action }));
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      renderSteps();
+      document.getElementById("retry-button").addEventListener("click", () => postAction("retry"));
+      document.getElementById("quit-button").addEventListener("click", () => postAction("quit"));
+    });
+
+    window.updateStatus = updateStatus;
+    window.activateStep = activateStep;
+    window.updateProgress = updateProgress;
+    window.stepComplete = stepComplete;
+    window.showError = showError;
+  </script>
+</body>
+</html>

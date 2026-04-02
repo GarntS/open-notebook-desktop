@@ -1,0 +1,36 @@
+[package]
+name = "open-notebook-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+dirs = "5"
+flate2 = "1"
+futures-util = "0.3"
+libc = "0.2"
+open = "5"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tar = "0.4"
+time = { version = "0.3", features = ["formatting"] }
+tokio = { version = "1", features = ["full"] }
+tao = "0.31"
+url = "2"
+wry = "0.53"
+zip = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+junction = "1"
+windows = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Console",
+] }
+
+[dev-dependencies]
+tempfile = "3"
