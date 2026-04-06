@@ -40,7 +40,6 @@ pub struct ManagedChildren {
 
 #[derive(Debug, Clone)]
 pub struct RuntimeEnvironment {
-    pub base: HashMap<String, String>,
     pub api: HashMap<String, String>,
     pub worker: HashMap<String, String>,
     pub frontend: HashMap<String, String>,
@@ -137,7 +136,6 @@ pub fn build_environment(
     );
 
     Ok(RuntimeEnvironment {
-        base,
         api,
         worker,
         frontend,

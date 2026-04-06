@@ -15,7 +15,7 @@ use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 
 use crate::{
-    APP_NAME, AppPaths, AppResult, EXPECTED_NODE_MAJOR, EXPECTED_PYTHON_MAJOR,
+    AppPaths, AppResult, EXPECTED_NODE_MAJOR, EXPECTED_PYTHON_MAJOR,
     EXPECTED_SURREAL_MAJOR, UPSTREAM_VERSION, VERSION_SCHEMA,
 };
 
@@ -26,12 +26,6 @@ const PYTHON_RELEASE_URL: &str =
 const SURREAL_RELEASES_URL: &str =
     "https://api.github.com/repos/surrealdb/surrealdb/releases?per_page=20";
 const NODE_SHASUMS_URL: &str = "https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt";
-
-#[derive(Debug, Clone)]
-pub struct BootstrapOutcome {
-    pub performed_bootstrap: bool,
-    pub versions: VersionManifest,
-}
 
 #[derive(Debug, Clone, Deserialize)]
 struct GithubRelease {
@@ -106,16 +100,6 @@ pub struct VersionManifest {
 }
 
 impl VersionManifest {
-    pub fn expected_major_versions() -> Self {
-        Self {
-            schema: VERSION_SCHEMA.to_string(),
-            python: EXPECTED_PYTHON_MAJOR.to_string(),
-            node: EXPECTED_NODE_MAJOR.to_string(),
-            surreal: EXPECTED_SURREAL_MAJOR.to_string(),
-            open_notebook: UPSTREAM_VERSION.to_string(),
-        }
-    }
-
     pub fn matches_expected_schema(&self) -> bool {
         self.schema == VERSION_SCHEMA
             && self.python.starts_with(EXPECTED_PYTHON_MAJOR)
@@ -181,7 +165,6 @@ impl ProgressSink for NullProgressSink {}
 #[derive(Debug, Clone)]
 pub struct DownloadResult {
     pub archive_path: PathBuf,
-    pub total_bytes: Option<u64>,
 }
 
 pub fn bootstrap_required(paths: &AppPaths) -> AppResult<bool> {
@@ -257,7 +240,6 @@ pub async fn download_to_temp(
 
     Ok(DownloadResult {
         archive_path: temp_path,
-        total_bytes,
     })
 }
 
@@ -353,10 +335,7 @@ pub async fn download_and_install_archive(
     Ok(result)
 }
 
-pub async fn ensure_bootstrap(
-    paths: &AppPaths,
-    sink: &dyn ProgressSink,
-) -> AppResult<BootstrapOutcome> {
+pub async fn ensure_bootstrap(paths: &AppPaths, sink: &dyn ProgressSink) -> AppResult<()> {
     fs::create_dir_all(&paths.app_data_dir)?;
     fs::create_dir_all(&paths.runtimes_dir)?;
     fs::create_dir_all(&paths.source_root)?;
@@ -366,10 +345,8 @@ pub async fn ensure_bootstrap(
     fs::create_dir_all(&paths.surreal_data_dir)?;
 
     if !bootstrap_required(paths)? {
-        return Ok(BootstrapOutcome {
-            performed_bootstrap: false,
-            versions: read_version_manifest(&paths.version_file)?,
-        });
+        let _ = read_version_manifest(&paths.version_file)?;
+        return Ok(());
     }
 
     let client = build_http_client()?;
@@ -392,10 +369,7 @@ pub async fn ensure_bootstrap(
     write_version_manifest(&paths.version_file, &manifest)?;
     sink.update_status("Bootstrap complete. Starting services...");
 
-    Ok(BootstrapOutcome {
-        performed_bootstrap: true,
-        versions: manifest,
-    })
+    Ok(())
 }
 
 pub async fn update_upstream(paths: &AppPaths, version: &str) -> AppResult<()> {
@@ -509,12 +483,6 @@ pub fn node_runtime_dir(paths: &AppPaths) -> PathBuf {
 
 pub fn surreal_runtime_dir(paths: &AppPaths) -> PathBuf {
     paths.runtimes_dir.join("surreal")
-}
-
-pub fn expected_runtime_message() -> String {
-    format!(
-        "{APP_NAME} expects Python {EXPECTED_PYTHON_MAJOR}.x, Node.js {EXPECTED_NODE_MAJOR}.x, SurrealDB {EXPECTED_SURREAL_MAJOR}.x, and Open Notebook v{UPSTREAM_VERSION}"
-    )
 }
 
 pub fn python_bin(paths: &AppPaths) -> PathBuf {
