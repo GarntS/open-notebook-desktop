@@ -439,19 +439,9 @@ pub async fn update_upstream(paths: &AppPaths, version: &str) -> AppResult<()> {
         run_command(
             "update-python-deps",
             &uv_bin(paths),
-            &[
-                "sync".to_string(),
-                "--directory".to_string(),
-                source_dir.display().to_string(),
-            ],
+            &uv_sync_args(source_dir),
             source_dir,
             &python_env,
-        )?;
-        install_optional_python_support_package(
-            "update-python-deps",
-            source_dir,
-            &python_env,
-            paths,
         )?;
 
         let npm_cli = npm_cli_path(paths)?;
@@ -803,69 +793,43 @@ fn ensure_python_dependencies(paths: &AppPaths, sink: &dyn ProgressSink) -> AppR
     run_command(
         "python-deps",
         &python,
-        &[
-            "-m".to_string(),
-            "pip".to_string(),
-            "install".to_string(),
-            "--quiet".to_string(),
-            "uv".to_string(),
-        ],
+        &install_uv_args(),
         source_dir,
         &env,
     )?;
     run_command(
         "python-deps",
         &python,
-        &[
-            "-m".to_string(),
-            "uv".to_string(),
-            "sync".to_string(),
-            "--directory".to_string(),
-            source_dir.display().to_string(),
-        ],
+        &python_uv_sync_args(source_dir),
         source_dir,
         &env,
     )?;
-    install_optional_python_support_package("python-deps", source_dir, &env, paths)?;
     sink.step_complete("python-deps");
     Ok(())
 }
 
-fn install_optional_python_support_package(
-    step_id: &'static str,
-    source_dir: &Path,
-    env_map: &HashMap<String, String>,
-    paths: &AppPaths,
-) -> AppResult<()> {
-    let Some(package_name) = optional_python_support_package() else {
-        return Ok(());
-    };
-
-    run_command(
-        step_id,
-        &uv_bin(paths),
-        &[
-            "pip".to_string(),
-            "install".to_string(),
-            "--directory".to_string(),
-            source_dir.display().to_string(),
-            package_name.to_string(),
-        ],
-        source_dir,
-        env_map,
-    )
+fn install_uv_args() -> Vec<String> {
+    vec![
+        "-m".to_string(),
+        "pip".to_string(),
+        "install".to_string(),
+        "--quiet".to_string(),
+        "uv".to_string(),
+    ]
 }
 
-fn optional_python_support_package() -> Option<&'static str> {
-    optional_python_support_package_for(env::consts::OS, env::consts::ARCH)
+fn python_uv_sync_args(source_dir: &Path) -> Vec<String> {
+    let mut args = vec!["-m".to_string(), "uv".to_string()];
+    args.extend(uv_sync_args(source_dir));
+    args
 }
 
-fn optional_python_support_package_for(os: &str, arch: &str) -> Option<&'static str> {
-    match (os, arch) {
-        ("windows", _) => Some("python-magic-bin"),
-        ("macos", "x86_64") => Some("python-magic-bin"),
-        _ => None,
-    }
+fn uv_sync_args(source_dir: &Path) -> Vec<String> {
+    vec![
+        "sync".to_string(),
+        "--directory".to_string(),
+        source_dir.display().to_string(),
+    ]
 }
 
 async fn ensure_node_runtime(
@@ -968,41 +932,38 @@ fn stage_frontend_standalone_assets(paths: &AppPaths) -> AppResult<()> {
         .into());
     }
 
-    replace_directory_contents(&static_dir, &frontend_standalone_static_dir(paths))?;
+    link_directory(&static_dir, &frontend_standalone_static_dir(paths))?;
 
     let public_dir = frontend_dir(paths).join("public");
     if public_dir.exists() {
-        replace_directory_contents(&public_dir, &frontend_standalone_dir(paths).join("public"))?;
+        link_directory(&public_dir, &frontend_standalone_dir(paths).join("public"))?;
     }
 
     Ok(())
 }
 
-fn replace_directory_contents(source: &Path, destination: &Path) -> AppResult<()> {
-    if destination.exists() {
-        fs::remove_dir_all(destination)?;
+fn link_directory(target: &Path, link_path: &Path) -> AppResult<()> {
+    remove_link_or_directory(link_path)?;
+    if let Some(parent) = link_path.parent() {
+        fs::create_dir_all(parent)?;
     }
-    copy_directory_recursive(source, destination)
+    create_directory_link(target, link_path)
 }
 
-fn copy_directory_recursive(source: &Path, destination: &Path) -> AppResult<()> {
-    fs::create_dir_all(destination)?;
-
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        let source_path = entry.path();
-        let destination_path = destination.join(entry.file_name());
-
-        if entry.file_type()?.is_dir() {
-            copy_directory_recursive(&source_path, &destination_path)?;
-        } else {
-            if let Some(parent) = destination_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(&source_path, &destination_path)?;
+fn remove_link_or_directory(path: &Path) -> AppResult<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            fs::remove_file(path).or_else(|_| fs::remove_dir(path))?;
         }
+        Ok(meta) if meta.is_dir() => {
+            fs::remove_dir_all(path)?;
+        }
+        Ok(_) => {
+            fs::remove_file(path)?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
     }
-
     Ok(())
 }
 
@@ -1589,23 +1550,64 @@ mod tests {
     }
 
     #[test]
-    fn optional_python_support_package_is_platform_aware() {
+    fn ensure_python_dependencies_runs_only_uv_install_and_sync() {
+        let dir = tempdir().unwrap();
+        let paths = AppPaths::from_base_dir(dir.path());
+        let python = python_bin(&paths);
+        let source_dir = &paths.source_dir;
+        let command_log = dir.path().join("python-commands.log");
+
+        fs::create_dir_all(python.parent().unwrap()).unwrap();
+        fs::create_dir_all(source_dir).unwrap();
+        fs::write(
+            &python,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n",
+                command_log.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&python).unwrap().permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(&python, permissions).unwrap();
+        }
+
+        ensure_python_dependencies(&paths, &NullProgressSink).unwrap();
+
+        let commands = fs::read_to_string(command_log).unwrap();
+        let lines: Vec<_> = commands.lines().collect();
         assert_eq!(
-            optional_python_support_package_for("macos", "aarch64"),
-            None
+            lines,
+            vec![
+                "-m pip install --quiet uv",
+                &format!("-m uv sync --directory {}", source_dir.display()),
+            ]
         );
-        assert_eq!(
-            optional_python_support_package_for("macos", "x86_64"),
-            Some("python-magic-bin")
-        );
-        assert_eq!(
-            optional_python_support_package_for("windows", "x86_64"),
-            Some("python-magic-bin")
-        );
+        assert!(!commands.contains("python-magic-bin"));
+        assert!(!commands.contains("python-magic"));
     }
 
     #[test]
-    fn stage_frontend_standalone_assets_copies_static_and_public_files() {
+    fn uv_sync_args_do_not_include_support_packages() {
+        let source_dir = Path::new("/tmp/open-notebook");
+        let args = uv_sync_args(source_dir);
+
+        assert_eq!(
+            args,
+            vec![
+                "sync".to_string(),
+                "--directory".to_string(),
+                "/tmp/open-notebook".to_string(),
+            ]
+        );
+        assert!(!args.iter().any(|arg| arg.contains("python-magic")));
+    }
+
+    #[test]
+    fn stage_frontend_standalone_assets_links_static_and_public_dirs() {
         let dir = tempdir().unwrap();
         let paths = AppPaths::from_base_dir(dir.path());
         let static_dir = frontend_static_dir(&paths);
@@ -1620,13 +1622,19 @@ mod tests {
 
         stage_frontend_standalone_assets(&paths).unwrap();
 
+        let standalone_static = frontend_standalone_static_dir(&paths);
+        assert!(
+            fs::symlink_metadata(&standalone_static)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(
-            fs::read_to_string(frontend_standalone_static_dir(&paths).join("chunks/app.js"))
-                .unwrap(),
+            fs::read_to_string(standalone_static.join("chunks/app.js")).unwrap(),
             "chunk"
         );
         assert_eq!(
-            fs::read_to_string(frontend_standalone_dir(&paths).join("public/logo.svg")).unwrap(),
+            fs::read_to_string(standalone_dir.join("public/logo.svg")).unwrap(),
             "logo"
         );
     }

@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 
 use rand::Rng;
@@ -37,26 +36,30 @@ pub fn allocate_port() -> AppResult<u16> {
 }
 
 pub fn allocate_ports() -> AppResult<AllocatedPorts> {
-    let mut reserved = HashSet::new();
+    let mut rng = rand::thread_rng();
+    let mut allocated: Vec<u16> = Vec::with_capacity(3);
 
-    let mut next_unique_port = || -> AppResult<u16> {
-        for _ in 0..MAX_ATTEMPTS {
-            let port = allocate_port()?;
-            if reserved.insert(port) {
-                return Ok(port);
+    for _ in 0..MAX_ATTEMPTS {
+        let port = rng.gen_range(MIN_PORT..=MAX_PORT);
+        if allocated.contains(&port) {
+            continue;
+        }
+        let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
+        if TcpListener::bind(addr).is_ok() {
+            allocated.push(port);
+            if allocated.len() == 3 {
+                return Ok(AllocatedPorts {
+                    db: allocated[0],
+                    api: allocated[1],
+                    frontend: allocated[2],
+                });
             }
         }
+    }
 
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AddrNotAvailable,
-            format!("failed to allocate three unique ports after {MAX_ATTEMPTS} attempts"),
-        )
-        .into())
-    };
-
-    Ok(AllocatedPorts {
-        db: next_unique_port()?,
-        api: next_unique_port()?,
-        frontend: next_unique_port()?,
-    })
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AddrNotAvailable,
+        format!("failed to allocate three unique ports after {MAX_ATTEMPTS} attempts"),
+    )
+    .into())
 }

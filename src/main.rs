@@ -220,11 +220,12 @@ fn main() -> AppResult<()> {
     let event_loop = EventLoopBuilder::<LauncherEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let signal_stop = Arc::new(AtomicBool::new(false));
-    spawn_signal_listener(proxy.clone(), signal_stop.clone());
+    let runtime = tokio::runtime::Runtime::new()?;
+    let rt_handle = runtime.handle().clone();
+    spawn_signal_listener(proxy.clone(), signal_stop.clone(), rt_handle.clone());
 
     let window = build_window(&event_loop)?;
     let webview = create_webview(&window, proxy.clone())?;
-    let runtime = tokio::runtime::Runtime::new()?;
 
     let mut active: Option<RunningState> = None;
     let mut startup_in_progress = true;
@@ -233,7 +234,7 @@ fn main() -> AppResult<()> {
     let mut splash_ready = false;
     let mut pending_splash_scripts = Vec::new();
 
-    spawn_startup(proxy.clone(), paths.clone());
+    spawn_startup(proxy.clone(), paths.clone(), rt_handle.clone());
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + MONITOR_INTERVAL);
@@ -307,28 +308,19 @@ fn main() -> AppResult<()> {
                     &mut splash_ready,
                     &mut pending_splash_scripts,
                 );
-                spawn_startup(proxy.clone(), paths.clone());
+                spawn_startup(proxy.clone(), paths.clone(), rt_handle.clone());
                 startup_in_progress = true;
             }
-            Event::UserEvent(LauncherEvent::QuitRequested) => {
-                signal_stop.store(true, Ordering::Relaxed);
-                if let Some(mut state) = active.take() {
-                    let _ = runtime.block_on(shutdown_all(&mut state.children, &paths.lock_file));
-                } else if paths.lock_file.exists() {
-                    let _ = fs::remove_file(&paths.lock_file);
-                }
-                std::process::exit(0);
-            }
-            Event::WindowEvent {
+            Event::UserEvent(LauncherEvent::QuitRequested)
+            | Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
                 signal_stop.store(true, Ordering::Relaxed);
                 if let Some(mut state) = active.take() {
                     let _ = runtime.block_on(shutdown_all(&mut state.children, &paths.lock_file));
-                } else if paths.lock_file.exists() {
-                    let _ = fs::remove_file(&paths.lock_file);
                 }
+                let _ = fs::remove_file(&paths.lock_file);
                 std::process::exit(0);
             }
             Event::MainEventsCleared => {
@@ -377,24 +369,16 @@ fn main() -> AppResult<()> {
     });
 }
 
-fn spawn_startup(proxy: EventLoopProxy<LauncherEvent>, paths: AppPaths) {
+fn spawn_startup(
+    proxy: EventLoopProxy<LauncherEvent>,
+    paths: AppPaths,
+    handle: tokio::runtime::Handle,
+) {
     thread::spawn(move || {
-        let runtime = match tokio::runtime::Runtime::new() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                let _ = proxy.send_event(LauncherEvent::StartupFinished(Err(UiFailure::new(
-                    "startup",
-                    error.to_string(),
-                    "",
-                ))));
-                return;
-            }
-        };
-
         let sink = ProxyProgressSink {
             proxy: proxy.clone(),
         };
-        let result = runtime.block_on(run_startup(paths, sink));
+        let result = handle.block_on(run_startup(paths, sink));
         let _ = proxy.send_event(LauncherEvent::StartupFinished(result));
     });
 }
@@ -555,7 +539,7 @@ fn flush_splash_scripts(webview: &WebView, pending_splash_scripts: &mut Vec<Stri
 fn status_step_id(message: &str) -> Option<&'static str> {
     if message.starts_with("Downloading Python") {
         Some("python-download")
-    } else if message.starts_with("Downloading Open Notebook source") {
+    } else if message.starts_with("Downloading Open Notebook") {
         Some("source-download")
     } else if message.starts_with("Installing Python dependencies") {
         Some("python-deps")
@@ -723,14 +707,13 @@ fn is_process_running(_pid: u32) -> bool {
     false
 }
 
-fn spawn_signal_listener(proxy: EventLoopProxy<LauncherEvent>, stop: Arc<AtomicBool>) {
+fn spawn_signal_listener(
+    proxy: EventLoopProxy<LauncherEvent>,
+    stop: Arc<AtomicBool>,
+    handle: tokio::runtime::Handle,
+) {
     thread::spawn(move || {
-        let runtime = match tokio::runtime::Runtime::new() {
-            Ok(runtime) => runtime,
-            Err(_) => return,
-        };
-
-        let _ = runtime.block_on(async {
+        let _ = handle.block_on(async {
             #[cfg(unix)]
             {
                 use tokio::signal::unix::{SignalKind, signal};

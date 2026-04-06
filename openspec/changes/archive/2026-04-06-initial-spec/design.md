@@ -134,12 +134,25 @@ The launcher always passes `API_RELOAD=false` to the FastAPI process. Hot-reload
 spawns file-watching subprocesses (`watchfiles`) that complicate process group
 management and are unnecessary in the desktop context.
 
-### D6: `python-magic-bin` instead of `python-magic`
+### D6: `python-magic-bin` where wheels are available
 
 `python-magic` requires the `libmagic` native library, which is not bundled in
-python-build-standalone and is absent on most Windows systems. `python-magic-bin`
-bundles pre-compiled `libmagic` as a wheel — no system dependency. It is a drop-in
-replacement on all supported platforms.
+python-build-standalone. `python-magic-bin` bundles a pre-compiled `libmagic` as a
+wheel — no system dependency — but only publishes wheels for a subset of platforms.
+
+The launcher installs `python-magic-bin` only where wheels exist:
+
+| Platform | Package installed |
+|----------|-------------------|
+| Windows (any arch) | `python-magic-bin` |
+| macOS x86_64 | `python-magic-bin` |
+| macOS aarch64 | *(none — system libmagic at `/usr/lib/libmagic.dylib`)* |
+| Linux (any arch) | *(none — system libmagic via `libmagic1` or equivalent)* |
+
+On macOS aarch64 and Linux, `python-magic` (already a transitive dependency of the
+upstream project) finds the system-provided `libmagic` at runtime. This is the only
+runtime where the launcher relies on a host system library beyond what `wry`/`tao`
+require.
 
 Note: NixOS users may need `nix-ld` or a compatible FHS layer for pre-compiled wheels
 to function, which is a standard requirement for any pre-compiled Python wheel on NixOS.
@@ -155,9 +168,16 @@ The upstream provides `frontend/start-server.js` which sets `PORT` and requires
 
 Working directory: `{source_dir}/frontend/`
 
-This keeps static assets (`.next/static/`, `public/`) in their correct relative
-positions without needing to copy them into the standalone directory (as the Docker
-build does).
+After the frontend build (or on every bootstrap when a pre-built standalone exists),
+the launcher creates directory symlinks (Unix) or junctions (Windows) so the
+standalone server can find its assets:
+
+- `.next/standalone/.next/static` → `.next/static`
+- `.next/standalone/public` → `frontend/public`
+
+If a target already exists (as a real directory from a previous run or as an
+existing symlink), it is replaced. This avoids a full recursive copy and uses no
+extra disk space.
 
 The build step (`npm run build`) is required to produce `.next/standalone/server.js`.
 The launcher:
